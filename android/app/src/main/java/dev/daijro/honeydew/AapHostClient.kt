@@ -76,8 +76,8 @@ class AapHostClient private constructor(context: Context) :
         require(sampleRate > 0) { "sampleRate must be positive" }
         require(controlBytesPerBlock > 0) { "controlBytesPerBlock must be positive" }
         requireOwned(instance)
-        check(instance.state == InstanceState.UNPREPARED || instance.state == InstanceState.INACTIVE) {
-            "AAP instance must be unprepared or inactive before prepare"
+        check(instance.state == InstanceState.UNPREPARED) {
+            "AAP instance must be unprepared before prepare; deactivate and use the supported bus-layout reprepare flow"
         }
         instance.prepare(frameCount, sampleRate, controlBytesPerBlock)
         check(instance.state == InstanceState.INACTIVE) {
@@ -113,7 +113,7 @@ class AapHostClient private constructor(context: Context) :
     fun sendUmp(instance: NativeRemotePluginInstance, data: ByteBuffer, length: Int) {
         requireOwned(instance)
         require(data.isDirect) { "AAP UMP input must use a direct ByteBuffer" }
-        require(length in 1..data.capacity()) { "invalid UMP byte length" }
+        require(length in 4..data.capacity() && length % 4 == 0) { "UMP byte length must be a positive multiple of four within the buffer capacity" }
         check(instance.state == InstanceState.ACTIVE) { "AAP instance is not active" }
         instance.addEventUmpInput(data, length)
     }
