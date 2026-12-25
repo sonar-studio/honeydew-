@@ -90,6 +90,52 @@ impl Entry {
     }
 }
 
+
+/// Android AAP entries are metadata-only until the Binder/audio host is implemented.
+/// They are deliberately disabled so discovery cannot be mistaken for plugin loading.
+fn aap_rows(query: &str) -> Vec<Row> {
+    #[cfg(target_os = "android")]
+    {
+        use crate::song::plugin::intern;
+        let Some(result) = crate::plugins::aap::catalog() else {
+            return Vec::new();
+        };
+        let catalog = match result {
+            Ok(catalog) => catalog,
+            Err(_) => return vec![Row::Disabled("AAP discovery failed; restart Honeydew to retry")],
+        };
+        let mut rows = Vec::new();
+        if !catalog.host_supported {
+            rows.push(Row::Disabled("AAP hosting requires Android 10 / API 29 or newer"));
+        }
+        if catalog.plugins.is_empty() {
+            let status = if catalog.services_scanned == 0 {
+                "No installed AAP services found"
+            } else if !catalog.errors.is_empty() {
+                "AAP services found, but plugin metadata could not be read"
+            } else {
+                "No plugins advertised by installed AAP services"
+            };
+            if query.is_empty() || status.to_lowercase().contains(&query.to_lowercase()) {
+                rows.push(Row::Disabled(status));
+            }
+        } else {
+            for plugin in &catalog.plugins {
+                let label = format!("{} · {} (AAP)", plugin.name, plugin.vendor);
+                if label.to_lowercase().contains(&query.to_lowercase()) {
+                    rows.push(Row::Disabled(intern(&label)));
+                }
+            }
+        }
+        rows
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = query;
+        Vec::new()
+    }
+}
+
 /// The sections of the installed plugins, after [`SECTIONS`]: instruments, then effects.
 fn plugin_sections() -> [(&'static str, Vec<Entry>); 2] {
     use crate::song::plugin::intern;
@@ -119,6 +165,8 @@ fn plugin_sections() -> [(&'static str, Vec<Entry>); 2] {
 pub enum Row {
     Section(&'static str),
     Item(Entry),
+    /// An installed AAP plugin or discovery status; visible but not addable until the native AAP host is ready.
+    Disabled(&'static str),
 }
 
 impl Row {
@@ -127,6 +175,7 @@ impl Row {
         match self {
             Self::Section(label) => label,
             Self::Item(entry) => entry.name(),
+            Self::Disabled(label) => label,
         }
     }
 }
@@ -291,6 +340,7 @@ pub fn rows(query: &str, sort: ModuleOrdering, takes: Takes) -> Vec<Row> {
     let hit = |e: &&Entry| e.fits(takes) && e.name().to_lowercase().contains(&query);
     let plugins = plugin_sections();
     let sections = sections();
+    let aap = aap_rows(&query);
     if sort != ModuleOrdering::Category {
         let entries = sections.iter().flat_map(|(_, entries)| entries.iter());
         let entries = entries.chain(plugins.iter().flat_map(|(_, entries)| entries));
@@ -300,7 +350,9 @@ pub fn rows(query: &str, sort: ModuleOrdering, takes: Takes) -> Vec<Row> {
             _ => (0, 0),
         };
         entries.sort_by(|a, b| (key(a).cmp(&key(b))).then_with(|| natural(a.name(), b.name())));
-        return entries.into_iter().map(Row::Item).collect();
+        let mut rows: Vec<Row> = entries.into_iter().map(Row::Item).collect();
+        rows.extend(aap);
+        return rows;
     }
     let mut rows = Vec::new();
     let plugins = plugins
@@ -315,6 +367,10 @@ pub fn rows(query: &str, sort: ModuleOrdering, takes: Takes) -> Vec<Row> {
             rows.push(Row::Section(header));
         }
         rows.extend(hits);
+    }
+    if !aap.is_empty() {
+        rows.push(Row::Section("AAP DISCOVERY · HOST PENDING"));
+        rows.extend(aap);
     }
     rows
 }
@@ -543,6 +599,7 @@ impl ModulesBrowser {
                 kind: match row {
                     Row::Section(_) => RowKind::Section,
                     Row::Item(entry) => RowKind::Enabled(entry),
+                    Row::Disabled(_) => RowKind::Disabled,
                 },
                 picked: matches!(row, Row::Item(e) if Some(e) == picked),
                 mark: None,

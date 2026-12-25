@@ -640,6 +640,10 @@ pub struct AapPlugin {
     /// AAP metadata category, normally "Instrument" or "Effect".
     pub category: String,
     pub library: String,
+    /// Optional AAP factory entrypoint; empty means GetAndroidAudioPluginFactory.
+    pub entrypoint: String,
+    /// Optional icon filename advertised by the plugin metadata.
+    pub icon: String,
 }
 
 /// A service that advertised AAP but could not provide readable plugin metadata.
@@ -660,6 +664,8 @@ pub struct AapPluginCatalog {
     pub services_scanned: usize,
     pub plugins: Vec<AapPlugin>,
     pub errors: Vec<AapPluginDiscoveryError>,
+    #[serde(default)]
+    pub scan_error: Option<String>,
 }
 
 /// Queries installed Android AAP services through PackageManager.

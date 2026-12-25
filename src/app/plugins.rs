@@ -25,6 +25,10 @@ impl HoneydewApp {
             .as_deref()
             .and_then(|s| s.get_string(plugins::CACHE_KEY));
         plugins::start(ctx, cache, &self.settings.plugin_folders);
+        #[cfg(target_os = "android")]
+        if let Err(err) = plugins::aap::refresh_catalog() {
+            eprintln!("AAP discovery failed: {err}");
+        }
     }
 
     /// Every frame, early: the scan's result kept, the instances matched to the song, the plugins' own param changes

@@ -82,6 +82,8 @@ public final class AapPluginCatalog {
                                     item.put("version", version);
                                     item.put("category", category);
                                     item.put("library", library);
+                                    item.put("entrypoint", entrypoint);
+                                    item.put("icon", icon);
                                     plugins.put(item);
                                 }
                             }
