@@ -1,25 +1,26 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+    <!-- AAP's Binder NDK host is API 29+. Keep Honeydew installable on API 26-28;
+         AapHostClient.create() enforces the runtime API gate before loading the SDK. -->
+    <uses-sdk tools:overrideLibrary="org.androidaudioplugin" />
     <queries>
         <intent>
             <action android:name="org.androidaudioplugin.AudioPluginService.V4" />
         </intent>
     </queries>
     <uses-feature android:glEsVersion="0x00030000" android:required="true" />
-    <!-- Recording; asked for the first time the app needs the microphone. Phones without one still install it. -->
+    <!-- Recording; not asked until the microphone is first needed. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
-    <!-- In-app updates and the sound library's download (#66): the network, whether it is metered (Wi-Fi only by
-         default), and the system's installer for an update's APK. -->
+    <!-- In-app updates and sound library downloads. -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
-    <!-- Library folders (#144): folders anywhere on the phone in the browsers, read through their paths. All files
-         access from Android 11 up (fine for the APK; Google Play would have to approve it), the storage permission
-         before, with the legacy storage of Android 10. -->
+    <!-- Library folders: all-files access from Android 11 up, legacy storage before. -->
     <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="29" />
-    <!-- Back goes to the activity's back callback from Android 13 up, not only from 16 (#72). -->
+    <!-- Back goes to the Activity callback from Android 13 up. -->
     <application
         android:allowBackup="false"
         android:requestLegacyExternalStorage="true"
@@ -38,7 +39,6 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
-        <!-- The user folder in the system Files app and every app's document picker (HoneydewDocuments). -->
         <provider
             android:name="dev.daijro.honeydew.HoneydewDocuments"
             android:authorities="${applicationId}.documents"
@@ -49,7 +49,6 @@
                 <action android:name="android.content.action.DOCUMENTS_PROVIDER" />
             </intent-filter>
         </provider>
-        <!-- An update's APK for the system's installer (HoneydewUpdate): read grants only, never exported. -->
         <provider
             android:name="dev.daijro.honeydew.HoneydewUpdate"
             android:authorities="${applicationId}.update"
