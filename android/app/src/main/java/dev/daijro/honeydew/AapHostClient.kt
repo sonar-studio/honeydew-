@@ -105,7 +105,7 @@ class AapHostClient private constructor(context: Context) :
         }
         val bytesPerPort = Math.multiplyExact(config.frameCount, Float.SIZE_BYTES)
         val inputs = instance.getAudioPortIndices(PortInformation.PORT_DIRECTION_INPUT).map { port ->
-            AapAudioPortBuffer(port, ByteBuffer.allocateDirect(bytesPerPort))
+            AapAudioPortBuffers.allocate(port, bytesPerPort)
         }
         val outputs = instance.getAudioPortIndices(PortInformation.PORT_DIRECTION_OUTPUT).map { port ->
             AapAudioPortBuffer(port, ByteBuffer.allocateDirect(bytesPerPort))
