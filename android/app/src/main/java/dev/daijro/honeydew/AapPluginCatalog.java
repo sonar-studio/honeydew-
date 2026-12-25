@@ -68,6 +68,8 @@ public final class AapPluginCatalog {
                                 String version = attribute(parser, "version");
                                 String category = attribute(parser, "category");
                                 String library = attribute(parser, "library");
+                                String entrypoint = attribute(parser, "entrypoint");
+                                String icon = attribute(parser, "icon");
                                 if (id.isEmpty() || name.isEmpty() || library.isEmpty()) {
                                     addError(errors, service,
                                             "AAP plugin metadata is missing unique-id, name, or library");
