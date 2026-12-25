@@ -626,53 +626,11 @@ pub fn asset_bytes(path: &str, limit: usize) -> Option<Vec<u8>> {
     Some(bytes)
 }
 
-/// One installed AAP plugin discovered from its Android service metadata.
-#[derive(Clone, Debug, serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AapPlugin {
-    pub package_name: String,
-    pub service_name: String,
-    pub service_label: String,
-    pub plugin_id: String,
-    pub name: String,
-    pub vendor: String,
-    pub version: String,
-    /// AAP metadata category, normally "Instrument" or "Effect".
-    pub category: String,
-    pub library: String,
-    /// Optional AAP factory entrypoint; empty means GetAndroidAudioPluginFactory.
-    pub entrypoint: String,
-    /// Optional icon filename advertised by the plugin metadata.
-    pub icon: String,
-}
-
-/// A service that advertised AAP but could not provide readable plugin metadata.
-#[derive(Clone, Debug, serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AapPluginDiscoveryError {
-    pub package_name: String,
-    pub service_name: String,
-    pub message: String,
-}
-
-/// Result of a metadata-only AAP scan. Discovery does not bind or instantiate plugins.
-#[derive(Clone, Debug, serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AapPluginCatalog {
-    pub host_supported: bool,
-    pub android_api: u32,
-    pub services_scanned: usize,
-    pub plugins: Vec<AapPlugin>,
-    pub errors: Vec<AapPluginDiscoveryError>,
-    #[serde(default)]
-    pub scan_error: Option<String>,
-}
-
 /// Queries installed Android AAP services through PackageManager.
 ///
 /// AAP audio hosting itself requires Android 10 / API 29 or newer (Binder NDK).
 /// This call only reads the public service metadata and never loads plugin code.
-pub fn aap_plugin_catalog() -> Result<AapPluginCatalog, String> {
+pub fn aap_plugin_catalog() -> Result<crate::plugins::aap::AapPluginCatalog, String> {
     let mut json = String::new();
     with_activity(|env, activity| {
         let class = env.find_class("dev/daijro/honeydew/AapPluginCatalog")?;
