@@ -3,20 +3,21 @@ package dev.daijro.honeydew
 import android.content.Context
 import android.os.Build
 import org.androidaudioplugin.PluginServiceInformation
+import org.androidaudioplugin.PortInformation
 import org.androidaudioplugin.hosting.AudioPluginClientBase
 import org.androidaudioplugin.hosting.AudioPluginHostHelper
 import org.androidaudioplugin.hosting.InstanceState
 import org.androidaudioplugin.hosting.NativeRemotePluginInstance
 import java.nio.ByteBuffer
+import java.util.IdentityHashMap
 
 /**
  * Owns official AAP service connections and remote plugin instances.
  *
- * This is the AAP control/lifecycle adapter. NativeRemotePluginInstance delegates prepare,
- * activate, process and buffer transport to AAP's native client and shared-memory implementation.
- * Do not call these methods from Honeydew's CPAL callback through the UI/ART thread: the final
- * realtime bridge must call the AAP native client directly and must copy audio through the
- * prepared AAP port buffers without allocating or taking Kotlin locks.
+ * This is the AAP control/lifecycle adapter and worker-thread audio-port bridge. Its processing
+ * methods use AAP's native client and shared-memory transport, but are not safe to call from
+ * Honeydew's CPAL callback: callers must run processAudioBlock on a dedicated worker and exchange
+ * audio with CPAL through a separate lock-free queue.
  */
 class AapHostClient private constructor(context: Context) :
     AudioPluginClientBase(context.applicationContext), AutoCloseable {
@@ -24,6 +25,9 @@ class AapHostClient private constructor(context: Context) :
     private val appContext = context.applicationContext
     private val instances = LinkedHashSet<NativeRemotePluginInstance>()
     private val lifecycleLock = Any()
+    private data class PreparedConfig(val frameCount: Int, val generation: Long)
+    private val preparedConfigs = IdentityHashMap<NativeRemotePluginInstance, PreparedConfig>()
+    private var preparationGeneration = 0L
 
     fun queryServices(): List<PluginServiceInformation> {
         ensureSupported()
@@ -83,6 +87,30 @@ class AapHostClient private constructor(context: Context) :
         check(instance.state == InstanceState.INACTIVE) {
             "AAP prepare failed: instance state is ${instance.state}"
         }
+        synchronized(lifecycleLock) {
+            check(!disposed && instances.contains(instance)) { "AAP host was disposed during prepare" }
+            preparedConfigs[instance] = PreparedConfig(frameCount, ++preparationGeneration)
+        }
+    }
+
+    /**
+     * Allocate direct per-port buffers after prepare and before activation.
+     * Recreate them after every bus-layout change or re-prepare.
+     */
+    fun createAudioBuffers(instance: NativeRemotePluginInstance): AapAudioPortBuffers {
+        requireOwned(instance)
+        check(instance.state == InstanceState.INACTIVE) { "prepare the AAP instance before allocating audio buffers" }
+        val config = synchronized(lifecycleLock) {
+            preparedConfigs[instance] ?: error("AAP instance has not been prepared by this host")
+        }
+        val bytesPerPort = Math.multiplyExact(config.frameCount, Float.SIZE_BYTES)
+        val inputs = instance.getAudioPortIndices(PortInformation.PORT_DIRECTION_INPUT).map { port ->
+            AapAudioPortBuffer(port, ByteBuffer.allocateDirect(bytesPerPort))
+        }
+        val outputs = instance.getAudioPortIndices(PortInformation.PORT_DIRECTION_OUTPUT).map { port ->
+            AapAudioPortBuffer(port, ByteBuffer.allocateDirect(bytesPerPort))
+        }
+        return AapAudioPortBuffers(instance, config.frameCount, config.generation, inputs, outputs)
     }
 
     fun activate(instance: NativeRemotePluginInstance) {
@@ -95,10 +123,51 @@ class AapHostClient private constructor(context: Context) :
     }
 
     /**
-     * Invoke the AAP native processing entry point for an already prepared block.
-     * This Kotlin wrapper is for integration/control tests, not the CPAL callback. Production
-     * rendering must call the same AAP native client directly from the native audio thread.
+     * Transfer one audio block through AAP's real audio ports.
+     *
+     * Fill each input buffer's direct ByteBuffer with interleaved-free mono port samples before
+     * this call. After it returns, each output buffer contains that port's float samples.
+     * This invokes the official AAP native process entry point and shared-memory port transfer.
+     *
+     * IMPORTANT: call only from a dedicated AAP worker thread, never from CPAL's realtime callback.
      */
+    fun processAudioBlock(
+        instance: NativeRemotePluginInstance,
+        buffers: AapAudioPortBuffers,
+        frameCount: Int,
+        timeoutInNanoseconds: Long
+    ) {
+        requireOwned(instance)
+        require(buffers.owner === instance) { "AAP audio buffers belong to another instance" }
+        require(frameCount in 1..buffers.preparedFrameCount) { "frameCount exceeds the prepared AAP block size" }
+        require(timeoutInNanoseconds >= 0) { "timeout must not be negative" }
+        check(instance.state == InstanceState.ACTIVE) { "AAP instance is not active" }
+        val current = synchronized(lifecycleLock) {
+            preparedConfigs[instance] ?: error("AAP instance is no longer prepared")
+        }
+        check(current.generation == buffers.generation) {
+            "AAP port layout or preparation changed; recreate the audio buffers"
+        }
+
+        val byteCount = Math.multiplyExact(frameCount, Float.SIZE_BYTES)
+        buffers.inputs.forEach { port ->
+            require(port.data.isDirect && port.data.capacity() >= byteCount) {
+                "AAP input port ${port.portIndex} has an invalid direct buffer"
+            }
+            instance.setPortBuffer(port.portIndex, port.data, byteCount)
+        }
+        instance.process(frameCount, timeoutInNanoseconds)
+        check(instance.state == InstanceState.ACTIVE) {
+            "AAP processing failed: instance state is ${instance.state}"
+        }
+        buffers.outputs.forEach { port ->
+            require(port.data.isDirect && port.data.capacity() >= byteCount) {
+                "AAP output port ${port.portIndex} has an invalid direct buffer"
+            }
+            instance.getPortBuffer(port.portIndex, port.data, byteCount)
+        }
+    }
+
     fun process(instance: NativeRemotePluginInstance, frameCount: Int, timeoutInNanoseconds: Long) {
         requireOwned(instance)
         require(frameCount > 0) { "frameCount must be positive" }
@@ -113,7 +182,9 @@ class AapHostClient private constructor(context: Context) :
     fun sendUmp(instance: NativeRemotePluginInstance, data: ByteBuffer, length: Int) {
         requireOwned(instance)
         require(data.isDirect) { "AAP UMP input must use a direct ByteBuffer" }
-        require(length in 4..data.capacity() && length % 4 == 0) { "UMP byte length must be a positive multiple of four within the buffer capacity" }
+        require(data.position() == 0 && length in 4..data.limit() && length % 4 == 0) {
+            "UMP byte length must be a positive multiple of four within a direct buffer starting at position zero"
+        }
         check(instance.state == InstanceState.ACTIVE) { "AAP instance is not active" }
         instance.addEventUmpInput(data, length)
     }
@@ -148,6 +219,7 @@ class AapHostClient private constructor(context: Context) :
     fun destroy(instance: NativeRemotePluginInstance) {
         synchronized(lifecycleLock) {
             if (!instances.remove(instance)) return
+            preparedConfigs.remove(instance)
         }
         if (instance.state == InstanceState.ACTIVE) instance.deactivate()
         instance.destroy()
@@ -158,6 +230,7 @@ class AapHostClient private constructor(context: Context) :
     override fun onDispose() {
         val active = synchronized(lifecycleLock) {
             disposed = true
+            preparedConfigs.clear()
             instances.toList().also { instances.clear() }
         }
         active.forEach { instance ->
