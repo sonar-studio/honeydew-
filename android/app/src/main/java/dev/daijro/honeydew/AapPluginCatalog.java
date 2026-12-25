@@ -64,7 +64,7 @@ public final class AapPluginCatalog {
                             if (event == XmlResourceParser.START_TAG && "plugin".equals(parser.getName())) {
                                 String id = attribute(parser, "unique-id");
                                 String name = attribute(parser, "name");
-                                String vendor = attribute(parser, "developer");
+                                String vendor = firstAttribute(parser, "developer", "manufacturer", "author");
                                 String version = attribute(parser, "version");
                                 String category = attribute(parser, "category");
                                 String library = attribute(parser, "library");
@@ -130,6 +130,14 @@ public final class AapPluginCatalog {
     private static String attribute(XmlResourceParser parser, String name) {
         String value = parser.getAttributeValue(null, name);
         return value == null ? "" : value;
+    }
+
+    private static String firstAttribute(XmlResourceParser parser, String... names) {
+        for (String name : names) {
+            String value = attribute(parser, name);
+            if (!value.isEmpty()) return value;
+        }
+        return "";
     }
 
     private static void addError(JSONArray errors, ServiceInfo service, String message) throws JSONException {
