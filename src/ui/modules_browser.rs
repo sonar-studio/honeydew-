@@ -108,6 +108,10 @@ fn aap_rows(query: &str) -> Vec<Row> {
         if !catalog.host_supported {
             rows.push(Row::Disabled("AAP hosting requires Android 10 / API 29 or newer"));
         }
+        if let Some(error) = catalog.scan_error.as_deref() {
+            rows.push(Row::Disabled(intern(&format!("AAP scan error: {error}"))));
+            return rows;
+        }
         if catalog.plugins.is_empty() {
             let status = if catalog.services_scanned == 0 {
                 "No installed AAP services found"
@@ -121,7 +125,11 @@ fn aap_rows(query: &str) -> Vec<Row> {
             }
         } else {
             for plugin in &catalog.plugins {
-                let label = format!("{} · {} (AAP)", plugin.name, plugin.vendor);
+                let label = if plugin.vendor.is_empty() {
+                    format!("{} (AAP)", plugin.name)
+                } else {
+                    format!("{} · {} (AAP)", plugin.name, plugin.vendor)
+                };
                 if label.to_lowercase().contains(&query.to_lowercase()) {
                     rows.push(Row::Disabled(intern(&label)));
                 }

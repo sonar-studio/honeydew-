@@ -41,7 +41,6 @@ pub struct AapPluginCatalog {
     pub scan_error: Option<String>,
 }
 
-type ScanResult = Result<AapPluginCatalog, String>;
 static CATALOG: OnceLock<Mutex<Option<ScanResult>>> = OnceLock::new();
 
 fn slot() -> &'static Mutex<Option<ScanResult>> {
@@ -57,6 +56,55 @@ pub fn refresh_catalog() -> Result<AapPluginCatalog, String> {
 }
 
 /// Returns the latest metadata scan, if one has been performed.
-pub fn catalog() -> Option<ScanResult> {
+pub fn catalog() -> Option<Result<AapPluginCatalog, String>> {
     slot().lock().unwrap_or_else(|error| error.into_inner()).clone()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_empty_android_catalog() {
+        let json = r#"{
+            "hostSupported": true,
+            "androidApi": 35,
+            "servicesScanned": 0,
+            "plugins": [],
+            "errors": []
+        }"#;
+        let catalog: AapPluginCatalog = serde_json::from_str(json).unwrap();
+        assert!(catalog.host_supported);
+        assert_eq!(catalog.android_api, 35);
+        assert!(catalog.plugins.is_empty());
+        assert!(catalog.scan_error.is_none());
+    }
+
+    #[test]
+    fn parses_aap_v4_plugin_metadata() {
+        let json = r#"{
+            "hostSupported": true,
+            "androidApi": 35,
+            "servicesScanned": 1,
+            "plugins": [{
+                "packageName": "org.example.synth",
+                "serviceName": "org.androidaudioplugin.AudioPluginService",
+                "serviceLabel": "Example Synth",
+                "pluginId": "urn:example:synth",
+                "name": "Example Synth",
+                "vendor": "Example",
+                "version": "1.2",
+                "category": "Instrument",
+                "library": "libexamplesynth.so",
+                "entrypoint": "",
+                "icon": ""
+            }],
+            "errors": []
+        }"#;
+        let catalog: AapPluginCatalog = serde_json::from_str(json).unwrap();
+        assert_eq!(catalog.services_scanned, 1);
+        assert_eq!(catalog.plugins[0].plugin_id, "urn:example:synth");
+        assert_eq!(catalog.plugins[0].library, "libexamplesynth.so");
+        assert_eq!(catalog.plugins[0].category, "Instrument");
+    }
 }
