@@ -626,6 +626,63 @@ pub fn asset_bytes(path: &str, limit: usize) -> Option<Vec<u8>> {
     Some(bytes)
 }
 
+/// One installed AAP plugin discovered from its Android service metadata.
+#[derive(Clone, Debug, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AapPlugin {
+    pub package_name: String,
+    pub service_name: String,
+    pub service_label: String,
+    pub plugin_id: String,
+    pub name: String,
+    pub vendor: String,
+    pub version: String,
+    /// AAP metadata category, normally "Instrument" or "Effect".
+    pub category: String,
+    pub library: String,
+}
+
+/// A service that advertised AAP but could not provide readable plugin metadata.
+#[derive(Clone, Debug, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AapPluginDiscoveryError {
+    pub package_name: String,
+    pub service_name: String,
+    pub message: String,
+}
+
+/// Result of a metadata-only AAP scan. Discovery does not bind or instantiate plugins.
+#[derive(Clone, Debug, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AapPluginCatalog {
+    pub host_supported: bool,
+    pub android_api: u32,
+    pub services_scanned: usize,
+    pub plugins: Vec<AapPlugin>,
+    pub errors: Vec<AapPluginDiscoveryError>,
+}
+
+/// Queries installed Android AAP services through PackageManager.
+///
+/// AAP audio hosting itself requires Android 10 / API 29 or newer (Binder NDK).
+/// This call only reads the public service metadata and never loads plugin code.
+pub fn aap_plugin_catalog() -> Result<AapPluginCatalog, String> {
+    let mut json = String::new();
+    with_activity(|env, activity| {
+        let class = env.find_class("dev/daijro/honeydew/AapPluginCatalog")?;
+        let result = env.call_static_method(
+            class,
+            "query",
+            "(Landroid/content/Context;)Ljava/lang/String;",
+            &[jni::objects::JValue::Object(activity)],
+        )?;
+        let value = env.auto_local(jni::objects::JString::from(result.l()?));
+        json = text(env, &value).unwrap_or_default();
+        Ok(())
+    })?;
+    serde_json::from_str(&json).map_err(|err| format!("AAP discovery response is invalid: {err}"))
+}
+
 /// Called by android-activity's NativeActivity glue, on its app thread.
 #[unsafe(no_mangle)]
 fn android_main(app: AndroidApp) {
