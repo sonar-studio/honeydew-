@@ -60,6 +60,15 @@ jobs:
           cargo install cargo-ndk --version 4.1.2 --locked
       - name: Build and verify compact base APK
         run: tools/android-dist.sh --base
+      - name: Report APK size
+        run: ls -lh target/honeydew-android-*-base-debug.apk
+      - name: Upload compact base APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: honeydew-android-base-debug
+          path: target/honeydew-android-*-base-debug.apk
+          if-no-files-found: error
+          retention-days: 14
 
   native-multicore:
     strategy:
