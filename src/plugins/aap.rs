@@ -41,9 +41,9 @@ pub struct AapPluginCatalog {
     pub scan_error: Option<String>,
 }
 
-static CATALOG: OnceLock<Mutex<Option<ScanResult>>> = OnceLock::new();
+static CATALOG: OnceLock<Mutex<Option<Result<AapPluginCatalog, String>>>> = OnceLock::new();
 
-fn slot() -> &'static Mutex<Option<ScanResult>> {
+fn slot() -> &'static Mutex<Option<Result<AapPluginCatalog, String>>> {
     CATALOG.get_or_init(|| Mutex::new(None))
 }
 
